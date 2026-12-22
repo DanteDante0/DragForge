@@ -28,6 +28,20 @@ class Item:
     run: Callable[[list[str]], None] | None = None
     key: str = ""
     hint: str = ""
+    icon_path: str = ""
+
+
+_ICON_CACHE: dict[str, QPixmap] = {}
+
+
+def _load_icon_pixmap(path: str) -> QPixmap | None:
+    if not path:
+        return None
+    pm = _ICON_CACHE.get(path)
+    if pm is None:
+        pm = QPixmap(path)
+        _ICON_CACHE[path] = pm
+    return pm if not pm.isNull() else None
 
 
 SIZE = 400          # window size (room for shadow + hover pop)
@@ -340,12 +354,7 @@ class RadialMenu(QWidget):
             self.cursor_pos = QPointF(pos)
         if h != self.hover:
             self.hover = h
-            if h >= 0:
-                self.hub_armed = True  # visited a petal: hovering the hub may now flip rings
-            if h == -2 and self.hub_armed and len(self.ring_names) > 1:
-                self.hub_timer.start()
-            else:
-                self.hub_timer.stop()
+            self.hub_timer.stop()
         self.update()
 
     # ------------------------------------------------------------ drag & drop
@@ -559,7 +568,17 @@ class RadialMenu(QWidget):
         p.setOpacity(p.opacity() * (0.25 + 0.75 * self._swap))
         col = QColor(255, 255, 255) if h > 0.5 else fg   # hovered petal is warm-lit: white text
         f = QFont(ui_family(True))
-        if it.glyph:
+        pm = _load_icon_pixmap(it.icon_path)
+        if pm is not None:
+            sz = 34 + 5 * h
+            rect = QRectF(pt.x() - sz / 2, pt.y() - sz + 4, sz, sz)
+            p.drawPixmap(rect, pm, QRectF(0, 0, pm.width(), pm.height()))
+            f.setPixelSize(9)
+            f.setBold(True)
+            f.setLetterSpacing(QFont.AbsoluteSpacing, 0.5)
+            p.setFont(f)
+            self._text(p, QRectF(pt.x() - 42, pt.y() + 4, 84, 14), it.label.upper(), col, shadow_col)
+        elif it.glyph:
             f.setPixelSize(int(18 + 3 * h))
             p.setFont(f)
             self._text(p, QRectF(pt.x() - 30, pt.y() - 24, 60, 24), it.glyph, col, shadow_col,

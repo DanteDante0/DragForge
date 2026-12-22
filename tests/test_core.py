@@ -45,7 +45,7 @@ def test_image_targets(img, target):
 
 def test_pdf_conversions(pdf):
     imgs = convert.convert(pdf, "pdf", "JPG")
-    assert len(imgs) == 2 and all(p.exists() for p in imgs)
+    assert len(imgs) == 2 and all(p.exists() and p.parent.name == f"{pdf.stem} JPG" for p in imgs)
     txt = convert.convert(pdf, "pdf", "TXT")[0]
     assert "Hello page 2" in txt.read_text()
     docx = convert.convert(pdf, "pdf", "DOCX")[0]
@@ -88,7 +88,9 @@ def test_tools(img, pdf):
     assert imaging.compress_image(img, 60, 300, to_webp=True).suffix == ".webp"
     assert imaging.read_pdf_metadata(pdf)["author"] == "Jimmy"
     assert "author" not in imaging.read_pdf_metadata(imaging.strip_pdf_metadata(pdf))
-    assert len(imaging.split_pdf(pdf)) == 2
+    splits = imaging.split_pdf(pdf)
+    assert len(splits) == 2
+    assert all(p.parent.name == f"{pdf.stem} Split" and p.exists() for p in splits)
     assert imaging.compress_pdf(pdf).exists()
     assert imaging.rotate_pdf(pdf).exists()
     assert imaging.merge_pdfs([pdf, pdf]).exists()
@@ -113,3 +115,60 @@ def test_shortcut_resolves_to_target(img, tmp_path):
     out = resolve_shortcuts([str(lnk)])
     assert Path(out[0]) == img and category(out[0]) == "image"
     assert resolve_shortcuts([str(img)]) == [str(img)]
+
+
+def test_audio_convert(tmp_path):
+    assert category("Attention.m4a") == "audio"
+    targets = convert.targets_for("audio", ".m4a")
+    assert "MP3" in targets and "WAV" in targets and "M4A" not in targets
+    ffmpeg = convert._find_ffmpeg()
+    if not ffmpeg:
+        pytest.skip("ffmpeg not installed")
+    import subprocess
+    src = tmp_path / "tone.m4a"
+    subprocess.run(
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+         "-f", "lavfi", "-i", "sine=frequency=440:duration=0.3",
+         "-c:a", "aac", str(src)],
+        check=True,
+    )
+    for target in ("MP3", "WAV"):
+        outs = convert.convert(src, "audio", target)
+        assert len(outs) == 1 and outs[0].exists() and outs[0].stat().st_size > 0
+        assert outs[0].suffix.lower() == f".{target.lower()}"
+
+
+def test_icns_convert(tmp_path):
+    assert category("app.icns") == "image"
+    src_asset = Path(__file__).resolve().parent.parent / "dragshift" / "assets" / "dragshift.icns"
+    src = tmp_path / "icon.icns"
+    src.write_bytes(src_asset.read_bytes())
+    for target in ("PNG", "ICO", "JPG"):
+        outs = convert.convert(src, "image", target)
+        assert len(outs) == 1 and outs[0].exists() and outs[0].stat().st_size > 0
+        assert outs[0].suffix.lower() == f".{target.lower()}"
+
+
+def test_folder_category_and_presets(tmp_path):
+    from dragshift import folders, report
+    d = tmp_path / "MyProject"
+    d.mkdir()
+    app = tmp_path / "Fake.app"
+    app.mkdir()
+    assert category(d) == "folder"
+    assert category(app) is None
+    assert len(folders.FOLDER_PRESETS) == 6
+    assert "Design" not in [n for n, _, _ in folders.FOLDER_PRESETS]
+    assert len(folders.FOLDER_THEMES) == 8
+    assert "Nebula" in [n for n, _, _ in folders.FOLDER_THEMES]
+    assert "Forest" in [n for n, _, _ in folders.FOLDER_THEMES]
+    for name, _, _ in folders.FOLDER_PRESETS + folders.FOLDER_THEMES:
+        icon = folders.preset_icon_path(name)
+        assert icon and Path(icon).is_file()
+    for name, _, _ in folders.FOLDER_THEMES:
+        style = folders.theme_style_path(name)
+        assert style is not None and style.is_file()
+    r = report.summarize("folder:Code", [d], [d])
+    assert r.title == "Styled as Code" and r.detail == "MyProject"
+    r2 = report.summarize("folder:reset", [d], [d])
+    assert r2.title == "Folder icon reset"

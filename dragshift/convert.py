@@ -27,6 +27,7 @@ IMAGE_TARGETS = ["PNG", "JPG", "WEBP", "HEIC", "TIFF", "AVIF", "BMP", "PDF", "IC
 PDF_TARGETS = ["JPG", "PNG", "DOCX", "TXT"]
 DOCX_TARGETS = ["PDF", "TXT"]
 TEXT_TARGETS = ["PDF", "DOCX"]
+AUDIO_TARGETS = ["MP3", "WAV", "M4A", "FLAC", "OGG", "OPUS", "AAC", "AIFF"]
 
 PIL_FORMAT = {"PNG": "PNG", "JPG": "JPEG", "WEBP": "WEBP", "HEIC": "HEIF", "TIFF": "TIFF",
               "AVIF": "AVIF", "BMP": "BMP", "PDF": "PDF", "ICO": "ICO", "GIF": "GIF"}
@@ -138,17 +139,25 @@ def images_to_single_pdf(srcs: list[str | Path]) -> list[Path]:
 
 # ---------------------------------------------------------------- PDF
 def pdf_to_images(src: str | Path, target: str, dpi: int | None = None) -> list[Path]:
-    from .util import CONFIG
+    from .util import CONFIG, output_dir, unique_path
+    src = Path(src)
     dpi = dpi or int(CONFIG.get("pdf_dpi", 200))
     target = target.upper()
+    ext = "." + target.lower()
     outs = []
     with open_pdf(src) as doc:
         n = doc.page_count
+        folder = None
+        if n > 1:
+            folder = unique_path(output_dir(src) / f"{src.stem} {target}")
+            folder.mkdir(parents=True, exist_ok=True)
         for i, page in enumerate(doc):
             pix = page.get_pixmap(dpi=dpi, alpha=False)
             im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-            label = f"page {i + 1}" if n > 1 else ""
-            out = sibling(src, label, "." + target.lower())
+            if folder is not None:
+                out = folder / f"{src.stem} page {i + 1}{ext}"
+            else:
+                out = sibling(src, "", ext)
             save_image(im, out, target)
             outs.append(out)
     return outs
@@ -352,16 +361,69 @@ def text_to_docx(src: str | Path) -> list[Path]:
     return [out]
 
 
+# ---------------------------------------------------------------- audio
+_AUDIO_ARGS = {
+    "MP3": ["-vn", "-c:a", "libmp3lame", "-q:a", "2"],
+    "WAV": ["-vn", "-c:a", "pcm_s16le"],
+    "M4A": ["-vn", "-c:a", "aac", "-b:a", "192k"],
+    "AAC": ["-vn", "-c:a", "aac", "-b:a", "192k"],
+    "FLAC": ["-vn", "-c:a", "flac"],
+    "OGG": ["-vn", "-c:a", "libvorbis", "-q:a", "5"],
+    "OPUS": ["-vn", "-c:a", "libopus", "-b:a", "128k"],
+    "AIFF": ["-vn", "-c:a", "pcm_s16be"],
+}
+
+
+def _find_ffmpeg() -> str | None:
+    import shutil
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    for cand in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
+        if Path(cand).is_file():
+            return cand
+    return None
+
+
+def audio_to(src: str | Path, target: str) -> list[Path]:
+    import subprocess
+    target = target.upper()
+    if target not in _AUDIO_ARGS:
+        raise UserError(f"Unsupported audio format: {target}")
+    ffmpeg = _find_ffmpeg()
+    if not ffmpeg:
+        raise UserError("ffmpeg is required for audio conversion. Install it with: brew install ffmpeg")
+    src = Path(src)
+    out = sibling(src, ext=f".{target.lower()}")
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-n", "-i", str(src), *_AUDIO_ARGS[target], str(out)]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as e:
+        raise UserError(f"Could not run ffmpeg: {e}") from e
+    if res.returncode != 0:
+        if out.exists():
+            try:
+                out.unlink()
+            except OSError:
+                pass
+        err = (res.stderr or "").strip().splitlines()
+        raise UserError(err[-1] if err else f"ffmpeg failed converting to {target}")
+    return [out]
+
+
 # ---------------------------------------------------------------- dispatch
 def targets_for(cat: str, src_ext: str) -> list[str]:
     src_ext = src_ext.lower().lstrip(".")
-    same = {"jpeg": "JPG", "jpg": "JPG", "tif": "TIFF", "tiff": "TIFF", "heif": "HEIC"}
+    same = {"jpeg": "JPG", "jpg": "JPG", "tif": "TIFF", "tiff": "TIFF", "heif": "HEIC",
+            "aif": "AIFF", "alac": "M4A"}
     cur = same.get(src_ext, src_ext.upper())
     if cat == "image":
         t = [x for x in IMAGE_TARGETS if x != cur]
         if not HEIF_OK:
             t = [x for x in t if x != "HEIC"]
         return t
+    if cat == "audio":
+        return [x for x in AUDIO_TARGETS if x != cur]
     return {"pdf": PDF_TARGETS, "docx": DOCX_TARGETS, "text": TEXT_TARGETS}.get(cat, [])
 
 
@@ -369,6 +431,8 @@ def convert(src: str | Path, cat: str, target: str) -> list[Path]:
     target = target.upper()
     if cat == "image":
         return image_to(src, target)
+    if cat == "audio":
+        return audio_to(src, target)
     if cat == "pdf":
         if target in ("JPG", "PNG"):
             return pdf_to_images(src, target)

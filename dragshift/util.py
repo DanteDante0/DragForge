@@ -5,14 +5,18 @@ import os
 from pathlib import Path
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif", ".tif", ".tiff",
-              ".avif", ".bmp", ".gif", ".ico"}
+              ".avif", ".bmp", ".gif", ".ico", ".icns"}
 PDF_EXTS = {".pdf"}
 DOCX_EXTS = {".docx"}
 TEXT_EXTS = {".txt", ".md", ".csv", ".log", ".json", ".xml", ".html", ".htm"}
+AUDIO_EXTS = {".m4a", ".mp3", ".wav", ".flac", ".aac", ".ogg", ".opus", ".aiff", ".aif", ".wma", ".alac"}
 
 
 def category(path: str | Path) -> str | None:
-    ext = Path(path).suffix.lower()
+    p = Path(path)
+    if p.is_dir() and p.suffix.lower() != ".app":
+        return "folder"
+    ext = p.suffix.lower()
     if ext in IMAGE_EXTS:
         return "image"
     if ext in PDF_EXTS:
@@ -21,6 +25,8 @@ def category(path: str | Path) -> str | None:
         return "docx"
     if ext in TEXT_EXTS:
         return "text"
+    if ext in AUDIO_EXTS:
+        return "audio"
     return None
 
 

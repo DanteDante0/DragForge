@@ -287,12 +287,17 @@ def strip_pdf_metadata(src: str | Path) -> Path:
 
 # ---------------------------------------------------------------- pdf extras
 def split_pdf(src: str | Path) -> list[Path]:
+    from .util import output_dir, unique_path
+    src = Path(src)
+    folder = unique_path(output_dir(src) / f"{src.stem} Split")
     outs = []
     with open_pdf(src) as doc:
+        if doc.page_count > 0:
+            folder.mkdir(parents=True, exist_ok=True)
         for i in range(doc.page_count):
             nd = fitz.open()
             nd.insert_pdf(doc, from_page=i, to_page=i)
-            out = sibling(src, f"page {i + 1}", ".pdf")
+            out = folder / f"{src.stem} page {i + 1}.pdf"
             nd.save(out)
             nd.close()
             outs.append(out)

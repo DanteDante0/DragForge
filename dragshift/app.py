@@ -14,7 +14,7 @@ from PySide6.QtGui import (QAction, QColor, QCursor, QDesktopServices, QGuiAppli
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QSystemTrayIcon, QWidget
 
-from . import __version__, convert, glass, imaging, report, tools
+from . import __version__, convert, folders, glass, imaging, report, tools
 from .radial import Item, RadialMenu
 from .settings import Settings, SettingsWindow, WelcomeWindow, TRIGGERS
 from .toasts import ToastStack
@@ -43,7 +43,11 @@ HINTS = {
 FORMAT_HINTS = {"JPG": "Small, universal", "PNG": "Lossless · transparency", "WEBP": "Smallest for web",
                 "HEIC": "iPhone format", "TIFF": "Print · archival", "AVIF": "Next-gen, tiny",
                 "BMP": "Uncompressed", "PDF": "Document", "ICO": "Windows icon", "GIF": "Legacy web",
-                "DOCX": "Editable Word", "TXT": "Plain text"}
+                "DOCX": "Editable Word", "TXT": "Plain text",
+                "MP3": "Small, universal audio", "WAV": "Uncompressed audio",
+                "M4A": "Apple / AAC audio", "FLAC": "Lossless audio",
+                "OGG": "Open Vorbis audio", "OPUS": "Modern, tiny audio",
+                "AAC": "Streaming audio", "AIFF": "Apple uncompressed"}
 
 IMAGE_TOOLS = ["Compress", "Resize", "Crop", "Edit", "Annotate", "Redact", "Add BG", "Metadata"]
 PDF_TOOLS = ["Compress", "Split", "Rotate", "Protect", "Extract", "Metadata"]
@@ -230,13 +234,34 @@ class DragShiftApp(QObject):
     # ------------------------------------------------------------ menu contents
     def describe(self, paths: list[str]) -> str:
         if len(paths) > 1:
-            return f"{len(paths)} files"
+            return f"{len(paths)} folders" if category(paths[0]) == "folder" else f"{len(paths)} files"
+        if category(paths[0]) == "folder":
+            return "Folder"
         return human_size(file_size(paths[0]))
 
     def build_rings(self, paths: list[str]) -> dict[str, list[Item]]:
         cat = category(paths[0])
         if cat is None:
             return {"Unsupported": []}
+        if cat == "folder":
+            presets = [
+                Item(name, glyph, key=f"folder:{name}", hint=hint,
+                     icon_path=folders.preset_icon_path(name))
+                for name, glyph, hint in folders.FOLDER_PRESETS
+            ]
+            # 8 slices: Custom… at 12 o'clock (index 0), Reset at 6 o'clock (index 4).
+            style_items = [
+                Item("Custom…", "✦", key="folder:__custom__", hint="Open in FolderForge"),
+                *presets[:3],
+                Item("Reset", "↺", key="folder:__reset__", hint="Restore original icon"),
+                *presets[3:],
+            ]
+            theme_items = [
+                Item(name, glyph, key=f"folder:{name}", hint=hint,
+                     icon_path=folders.preset_icon_path(name))
+                for name, glyph, hint in folders.FOLDER_THEMES
+            ]
+            return {"Style": style_items, "Themes": theme_items}
         ext = Path(paths[0]).suffix
         same = [p for p in paths if category(p) == cat]
         convert_items = []
@@ -258,6 +283,20 @@ class DragShiftApp(QObject):
         cat = category(paths[0])
         paths = [p for p in paths if category(p) == cat]
         kind, name = item.key.split(":", 1)
+        if kind == "folder":
+            if name == "__custom__":
+                try:
+                    folders.open_custom(paths)
+                    label = Path(paths[0]).name if len(paths) == 1 else f"{len(paths)} folders"
+                    self.toasts.info("Opened in FolderForge", label, 3000)
+                except UserError as e:
+                    self.toasts.error("Couldn't open FolderForge", str(e))
+            elif name == "__reset__":
+                self.submit("folder:reset", paths, lambda: folders.reset_folders(paths), "Restoring folder icon…")
+            else:
+                self.submit(f"folder:{name}", paths, lambda: folders.apply_preset(paths, name),
+                            f"Styling as {name}…")
+            return
         if kind == "convert":
             if cat == "image" and name == "PDF" and len(paths) > 1:
                 self.submit(f"convert:{name}", paths, lambda: convert.images_to_single_pdf(paths),

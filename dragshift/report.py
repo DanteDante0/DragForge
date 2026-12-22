@@ -71,6 +71,13 @@ def summarize(action: str, srcs: list, outs: list, extra: str = "") -> Result:
     o0 = outs[0]
     good = ""
 
+    if kind == "folder":
+        count = len(outs)
+        label = o0.name if count == 1 else f"{count} folders"
+        if name == "reset":
+            return Result("Folder icon reset", label, outs, srcs)
+        return Result(f"Styled as {name}", label, outs, srcs)
+
     if kind == "convert":
         fmt = name
         if len(srcs) > 1 and len(outs) == 1:
