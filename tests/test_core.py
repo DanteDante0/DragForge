@@ -172,3 +172,24 @@ def test_folder_category_and_presets(tmp_path):
     assert r.title == "Styled as Code" and r.detail == "MyProject"
     r2 = report.summarize("folder:reset", [d], [d])
     assert r2.title == "Folder icon reset"
+
+
+def test_trigger_requires_active_file_drag():
+    import sys
+    from types import SimpleNamespace
+    from dragshift.trigger import DragShiftWatcher
+
+    w = DragShiftWatcher(lambda: False, lambda: False)
+    if sys.platform != "darwin":
+        assert w._has_active_file_drag() is True
+        return
+    # Stale drag pasteboard (changeCount unchanged since mouse-down) -> must NOT activate.
+    w._mac = SimpleNamespace(drag_change_count=lambda: 5, drag_files=lambda: ["/tmp/old.png"])
+    w._drag_count_at_down = 5
+    assert w._has_active_file_drag() is False
+    # New drag started but no file URLs (e.g. text/game/window drag) -> must NOT activate.
+    w._mac = SimpleNamespace(drag_change_count=lambda: 6, drag_files=lambda: [])
+    assert w._has_active_file_drag() is False
+    # New drag started with actual file URLs -> activate!
+    w._mac = SimpleNamespace(drag_change_count=lambda: 6, drag_files=lambda: ["/tmp/file.png"])
+    assert w._has_active_file_drag() is True

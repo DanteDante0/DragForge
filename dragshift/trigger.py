@@ -33,6 +33,7 @@ class DragShiftWatcher(QObject):
         self._fired = False
         self._idle_ticks = 0
         self._shown_at = QPoint()
+        self._drag_count_at_down: int | None = None
         self._user32 = ctypes.windll.user32 if sys.platform == "win32" else None
         self._mac = None
         if sys.platform == "darwin":
@@ -62,6 +63,17 @@ class DragShiftWatcher(QObject):
             return m.left_button_down(), m.key_down(self.key_name), m.escape_down()
         return self._down(VK_LBUTTON), self._down(self.vk), self._down(VK_ESCAPE)
 
+    def _has_active_file_drag(self) -> bool:
+        """On macOS, verify a *new* drag started since mouse-down and contains real file URLs."""
+        if sys.platform != "darwin" or self._mac is None:
+            return True
+        if not hasattr(self._mac, "drag_change_count") or not hasattr(self._mac, "drag_files"):
+            return True
+        if self._drag_count_at_down is None:
+            return False
+        return (self._mac.drag_change_count() != self._drag_count_at_down
+                and bool(self._mac.drag_files()))
+
     def _tick(self):
         lbtn, shift, esc = self._state()
         pos = QCursor.pos()
@@ -83,8 +95,15 @@ class DragShiftWatcher(QObject):
                 if self._down_at is None:
                     self._down_at = pos
                     self._fired = False
+                    if sys.platform == "darwin" and self._mac is not None and hasattr(self._mac, "drag_change_count"):
+                        self._drag_count_at_down = self._mac.drag_change_count()
+                    else:
+                        self._drag_count_at_down = None
                 moved = (pos - self._down_at).manhattanLength() >= DRAG_THRESHOLD
                 if self.enabled and moved and shift and not self._fired:
+                    if not self._has_active_file_drag():
+                        self._shift_was = shift
+                        return
                     self._fired = True
                     self._idle_ticks = 0
                     self._shown_at = pos
@@ -92,4 +111,5 @@ class DragShiftWatcher(QObject):
             else:
                 self._down_at = None
                 self._fired = False
+                self._drag_count_at_down = None
         self._shift_was = shift
